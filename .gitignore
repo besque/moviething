@@ -1,0 +1,12 @@
+# Ignore the virtual environment folder
+venv/
+
+# Ignore your secrets
+.env
+
+# Ignore Python cache files
+__pycache__/
+*.pyc
+
+# Ignore Mac system files (if you are on a Mac)
+.DS_Store
