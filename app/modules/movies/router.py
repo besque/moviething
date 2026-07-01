@@ -14,22 +14,13 @@ async def search_movies( q : str):
 
 
 @router.get("/movies/discover")
-async def discover_movies(current_user=Depends(get_current_user)):
-    import redis as redis_lib
-    import json
-    r = redis_lib.from_url(settings.REDIS_URL, decode_responses=True)
-    cached = r.get(f"recommendations:{current_user.id}")
-    if cached:
-        ids = json.loads(cached)
-        return {"movie_ids": ids, "source": "recommendations"}
-    
-    # fallback to TMDB popular
-    url = f"https://api.themoviedb.org/3/movie/popular?api_key={settings.TMDB_API_KEY}"
-    async with httpx.AsyncClient() as client:
-        response = await client.get(url)
-        data = response.json()
-        ids = [m["id"] for m in data.get("results", [])[:20]]
-        return {"movie_ids": ids, "source": "popular"}
+async def discover_movies(
+    genre_id: int | None = None,
+    page: int = 1,
+    current_user=Depends(get_current_user)
+):
+    movies = await service.discover_movies(genre_id, page)
+    return movies
 
 
 @router.get("/movies/{movie_id}", response_model=MovieDetail)

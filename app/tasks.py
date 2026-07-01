@@ -120,3 +120,32 @@ def compute_taste_similarity():
         
     pass
 
+@celery_app.task
+def backfill_movie_metadata():
+    import httpx
+    with SyncSessionLocal() as db:
+        rows = db.execute(
+            select(UserMovie).where(
+                (UserMovie.title == None) | (UserMovie.poster_path == None)
+            )
+        ).scalars().all()
+        print(f"Backfilling {len(rows)} rows")
+
+        for row in rows:
+            try:
+                resp = httpx.get(
+                    f"https://api.themoviedb.org/3/movie/{row.movie_id}",
+                    params={"api_key": settings.TMDB_API_KEY}
+                )
+                data = resp.json()
+                row.title       = data.get("title")
+                row.poster_path = data.get("poster_path")
+                row.runtime     = data.get("runtime")
+                print(f"✓ {row.movie_id} → {row.title}")
+            except Exception as e:
+                print(f"✗ {row.movie_id} → {e}")
+
+        db.commit()
+        
+# if __name__ == "__main__":
+#     backfill_movie_metadata()

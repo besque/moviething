@@ -1,7 +1,9 @@
 import httpx
 import json
+import redis as redis_lib
 from app.core.config import settings
 from app.core.redis import redis_client
+
 
 
 async def fetch_from_tmdb(movie_id): 
@@ -52,3 +54,40 @@ async def search_movies(query : str):
         data = response.json()
         
         return data["results"][:10]
+
+async def discover_movies(genre_id: int | None, page: int) -> list[dict]:
+    cache_key = f"discover:genre={genre_id}:page={page}"
+    r = redis_lib.from_url(settings.REDIS_URL, decode_responses=True)
+    cached = r.get(cache_key)
+    if cached:
+        return json.loads(cached)
+
+    if genre_id:
+        url = (
+            f"https://api.themoviedb.org/3/discover/movie"
+            f"?api_key={settings.TMDB_API_KEY}"
+            f"&with_genres={genre_id}&page={page}&sort_by=popularity.desc"
+        )
+    else:
+        url = (
+            f"https://api.themoviedb.org/3/movie/popular"
+            f"?api_key={settings.TMDB_API_KEY}&page={page}"
+        )
+
+    async with httpx.AsyncClient() as client:
+        resp = await client.get(url)
+        data = resp.json()
+
+    movies = [
+        {
+            "id": m["id"],
+            "title": m["title"],
+            "poster_path": m.get("poster_path"),
+            "release_date": m.get("release_date", ""),
+            "vote_average": m.get("vote_average", 0),
+        }
+        for m in data.get("results", [])
+    ]
+
+    r.setex(cache_key, 3600, json.dumps(movies))
+    return movies

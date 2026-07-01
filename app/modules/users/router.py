@@ -129,3 +129,25 @@ async def update_profile(
         current_user.avatar_url = avatar_url
     await db.commit()
     return {"message": "Profile updated"}
+
+
+@router.get("/users/{username}/follow-status")
+async def get_follow_status(
+    username: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    from app.modules.social.models import Follow
+    result = await db.execute(select(User).where(User.username == username))
+    target = result.scalar_one_or_none()
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    follow_q = await db.execute(
+        select(Follow).where(
+            Follow.follower_id  == current_user.id,
+            Follow.following_id == target.id
+        )
+    )
+    is_following = follow_q.scalar_one_or_none() is not None
+    return { "is_following": is_following, "target_user_id": target.id }

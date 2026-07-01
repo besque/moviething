@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, useRef } from "react"
 import { motion, AnimatePresence } from "framer-motion"
 import { apiFetch } from "@/api/client"
 import { recordSwipe } from "@/api/swipe"
@@ -32,35 +32,92 @@ export default function Swipe() {
     const [movieIds, setMovieIds] = useState([])
     const [currentIndex, setCurrentIndex] = useState(0)
     const [movie, setMovie] = useState(null)
-    const [nextMovie, setNextMovie] = useState(null)
+    const [movieCache, setMovieCache] = useState({}) // { [movieId]: movieData }
+    const PREFETCH_WINDOW = 4
     const [loading, setLoading] = useState(true)
     const [exitDir, setExitDir] = useState(null)
     const [rating, setRating] = useState(0)
     const [actionLabel, setActionLabel] = useState(null)
+    const [nextPage, setNextPage] = useState(1)
+    const [fetchingMore, setFetchingMore] = useState(false)
+    const [exhausted, setExhausted] = useState(false)
 
     // Fetch movie ids
     useEffect(() => {
-        apiFetch("/api/movies/discover")
-            .then(data => { setMovieIds(data.movie_ids); setLoading(false) })
+        apiFetch("/api/swipe/queue")
+            .then(data => {
+                setMovieIds(data.map(m => m.id))
+                setNextPage(data.next_page)
+                setLoading(false)
+            })
             .catch(() => setLoading(false))
     }, [])
 
+    const loadedIdRef = useRef(null)
+
     // Fetch current movie
     useEffect(() => {
-        if (!movieIds.length || currentIndex >= movieIds.length) return
-        setMovie(null)
-        setRating(0)
-        apiFetch(`/api/movies/${movieIds[currentIndex]}`).then(setMovie).catch(() => { })
-    }, [movieIds, currentIndex])
+    if (!movieIds.length || currentIndex >= movieIds.length) return
+    const targetId = movieIds[currentIndex]
+    if (loadedIdRef.current === targetId) return
 
-    // Prefetch next movie
+    if (movieCache[targetId]) {
+        setMovie(movieCache[targetId])
+        loadedIdRef.current = targetId
+    } else {
+        apiFetch(`/api/movies/${targetId}`).then(data => {
+            setMovie(data)
+            loadedIdRef.current = targetId
+        }).catch(() => {})
+    }
+}, [movieIds, currentIndex, movieCache])
+
+    // Prefetch a window of upcoming movies + their images
     useEffect(() => {
-        if (!movieIds.length || currentIndex + 1 >= movieIds.length) return
-        apiFetch(`/api/movies/${movieIds[currentIndex + 1]}`).then(setNextMovie).catch(() => { })
-    }, [movieIds, currentIndex])
+        if (!movieIds.length) return
+        const upcoming = movieIds.slice(currentIndex + 1, currentIndex + 1 + PREFETCH_WINDOW)
+
+        upcoming.forEach(id => {
+            if (movieCache[id]) return // already cached
+            apiFetch(`/api/movies/${id}`).then(data => {
+                setMovieCache(cache => ({ ...cache, [id]: data }))
+                if (data.poster_url) new Image().src = data.poster_url
+                if (data.backdrop_url) new Image().src = data.backdrop_url
+            }).catch(() => { })
+        })
+    }, [movieIds, currentIndex, movieCache])
+
+
+    // Top up queue when nearing the end
+    useEffect(() => {
+        if (exhausted || fetchingMore) return
+        if (movieIds.length - currentIndex > 5) return // still plenty left
+
+        setFetchingMore(true)
+        apiFetch(`/api/swipe/queue?start_page=${nextPage}`)
+            .then(data => {
+                if (!data.movies.length) {
+                    setExhausted(true)
+                } else {
+                    setMovieIds(ids => {
+                        const existing = new Set(ids)
+                        const fresh = data.movies
+                            .map(m => m.id)
+                            .filter(id => !existing.has(id))
+                        return [...ids, ...fresh]
+                    })
+                    setNextPage(data.next_page)
+                }
+            })
+            .catch(() => setExhausted(true))
+            .finally(() => setFetchingMore(false))
+    }, [currentIndex, movieIds, nextPage, exhausted, fetchingMore])
+
+    const isSwipingRef = useRef(false)
 
     const handleAction = useCallback(async (direction) => {
-        if (!movie) return
+        if (!movie || isSwipingRef.current) return
+        isSwipingRef.current = true
         const status = direction === "right" ? "watched" : direction === "up" ? "want_to_watch" : "skipped"
         const label = direction === "right" ? "Watched" : direction === "up" ? "Watchlist" : "Skipped"
         const color = direction === "right" ? "#4ade80" : direction === "up" ? "#60a5fa" : "#f87171"
@@ -70,8 +127,8 @@ export default function Swipe() {
 
         try {
             await recordSwipe(
-                movie.id || movieIds[currentIndex], 
-                status, "discovery", 
+                movie.id || movieIds[currentIndex],
+                status, "discovery",
                 rating > 0 ? rating : null,
                 movie.title,
                 movie.poster_url,
@@ -79,13 +136,22 @@ export default function Swipe() {
             )
         } catch (e) { }
 
+        const nextId = movieIds[currentIndex + 1]
+        const cached = nextId ? movieCache[nextId] : null
+
         setTimeout(() => {
             setExitDir(null)
             setActionLabel(null)
             setCurrentIndex(i => i + 1)
-            setMovie(nextMovie)
+            if(cached){
+                setMovie(cached)
+                loadedIdRef.current = cached.id
+            }
+            setRating(0)
+            isSwipingRef.current = false
+
         }, 350)
-    }, [movie, movieIds, currentIndex, rating, nextMovie])
+    }, [movie, movieIds, currentIndex, rating, movieCache])
 
     // Keyboard controls
     useEffect(() => {
@@ -106,7 +172,7 @@ export default function Swipe() {
         </div>
     )
 
-    if (!movieIds.length || currentIndex >= movieIds.length) return (
+    if (!movieIds.length || currentIndex >= movieIds.length && exhausted) return (
         <div className="min-h-screen flex flex-col items-center justify-center pt-20 gap-4">
             <p className="text-2xl font-bold">You're all caught up</p>
             <p className="text-sm text-white/40">Come back later for more movies</p>

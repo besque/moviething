@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
-from app.modules.swipe.service import record_swipe
+from app.modules.swipe.service import record_swipe, get_swipe_queue
 from app.modules.swipe.schemas import SwipeRequest, MovieResponse
 from app.modules.auth.service import get_current_user
 from app.modules.swipe.models import UserMovie
@@ -37,6 +37,14 @@ async def fetch_recommendations(current_user=Depends(get_current_user)):
     else:
         raise HTTPException(status_code=404, detail="no recommendations yet")
     
+@router.get("/swipe/queue")
+async def swipe_queue(
+    genre_id: int | None = None,
+    start_page: int = 1,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(get_current_user)
+):
+    return await get_swipe_queue(db, current_user.id, genre_id, start_page)
     
 @router.get("/swipe/{movie_id}")
 async def get_user_movie(movie_id: int, db: AsyncSession = Depends(get_db), current_user=Depends(get_current_user)):

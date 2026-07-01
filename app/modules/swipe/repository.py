@@ -37,3 +37,9 @@ async def save_swipe(db : AsyncSession, user_id, movie_id, status, swipe_mode, r
     await db.refresh(existing)
     
     return existing
+
+async def get_swiped_movie_ids(db: AsyncSession, user_id) -> set[int]:
+    res = await db.execute(
+        select(UserMovie.movie_id).where(UserMovie.user_id == user_id)
+    )
+    return {row[0] for row in res.all()}

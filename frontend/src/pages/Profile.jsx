@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { getProfile, getActivity, getWatchedMovies, updateProfile } from "../api/profile";
+import { getFollowStatus, followUser, unfollowUser } from "../api/profile"
 
 // ─── Activity Heatmap ────────────────────────────────────────────────────────
 
@@ -323,6 +324,9 @@ export default function Profile() {
   const [showEditModal, setShowEditModal] = useState(false);
   const [showRuntimeDetail, setShowRuntimeDetail] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [isFollowing, setIsFollowing] = useState(false)
+  const [targetUserId, setTargetUserId] = useState(null)
+  const [followLoading, setFollowLoading] = useState(false)
 
   // Determine if this is the logged-in user's own profile
   const loggedInUser = localStorage.getItem("username"); // store this on login
@@ -330,7 +334,9 @@ export default function Profile() {
 
   useEffect(() => {
     if (!username) return;
+
     setLoading(true);
+
     Promise.all([
       getProfile(username),
       getWatchedMovies(username, sort),
@@ -339,6 +345,14 @@ export default function Profile() {
       setMovies(movs);
       setLoading(false);
     }).catch(() => navigate("/"));
+
+    if (!isOwnProfile) {
+      getFollowStatus(username).then(data => {
+        setIsFollowing(data.is_following)
+        setTargetUserId(data.target_user_id)
+      }).catch(() => { })
+    }
+
   }, [username, sort]);
 
   const formatRuntime = (mins) => {
@@ -348,6 +362,23 @@ export default function Profile() {
     if (h > 0) return `${h}h ${m}m`;
     return `${m}m`;
   };
+
+  const handleFollow = async () => {
+    setFollowLoading(true)
+    try {
+      if (isFollowing) {
+        await unfollowUser(targetUserId)
+        setIsFollowing(false)
+      } else {
+        await followUser(targetUserId)
+        setIsFollowing(true)
+      }
+    } finally {
+      setFollowLoading(false)
+    }
+  }
+
+
 
   if (loading) return (
     <div style={{
@@ -484,6 +515,43 @@ export default function Profile() {
               </button>
             </div>
           )}
+
+
+          {/* Other user's profile — follow button */}
+          {!isOwnProfile && targetUserId && (
+            <div style={{ position: "absolute", top: 16, right: 16 }}>
+              <button
+                onClick={handleFollow}
+                disabled={followLoading}
+                style={{
+                  padding: "8px 20px",
+                  borderRadius: 8,
+                  border: "1px solid",
+                  borderColor: isFollowing ? "var(--color-border)" : "var(--color-accent)",
+                  background: isFollowing ? "transparent" : "var(--color-accent-dim)",
+                  color: isFollowing ? "var(--color-text-muted)" : "var(--color-accent)",
+                  cursor: followLoading ? "default" : "pointer",
+                  fontSize: 13,
+                  fontWeight: 500,
+                  transition: "all 0.15s",
+                }}
+                onMouseEnter={e => {
+                  if (!isFollowing) return
+                  e.currentTarget.style.borderColor = "rgba(239,68,68,0.5)"
+                  e.currentTarget.style.color = "#ef4444"
+                  e.currentTarget.textContent = "Unfollow"
+                }}
+                onMouseLeave={e => {
+                  e.currentTarget.style.borderColor = isFollowing ? "var(--color-border)" : "var(--color-accent)"
+                  e.currentTarget.style.color = isFollowing ? "var(--color-text-muted)" : "var(--color-accent)"
+                  e.currentTarget.textContent = isFollowing ? "Following" : "Follow"
+                }}
+              >
+                {followLoading ? "..." : isFollowing ? "Following" : "Follow"}
+              </button>
+            </div>
+          )}
+
         </div>
 
         {/* ── Activity Heatmap ── */}
