@@ -7,6 +7,8 @@ from alembic import context
 
 from app.core.database import Base
 from app.modules.auth.models import User
+from app.modules.swipe.models import UserMovie
+from app.modules.social.models import Follow, FeedItem, TasteSimilarity
 from app.core.config import settings
 
 

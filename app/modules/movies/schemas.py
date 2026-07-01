@@ -9,5 +9,6 @@ class MovieDetail(BaseModel):
     genre : list[str]
     cast : list[str]
     poster_url : str
+    backdrop_url: str | None = None
     
-    
+     

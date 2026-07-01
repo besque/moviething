@@ -9,6 +9,7 @@ async def fetch_from_tmdb(movie_id):
     async with httpx.AsyncClient() as client:
         response = await client.get(url) 
         return response.json()
+    
 async def fetch_cast_from_tmdb(movie_id): 
     url = f"https://api.themoviedb.org/3/movie/{movie_id}/credits?api_key={settings.TMDB_API_KEY}"
     async with httpx.AsyncClient() as client:
@@ -41,4 +42,13 @@ def normalize_values(data : dict , cast_data: dict) -> dict:
         "genre": [g["name"] for g in data["genres"]],
         "poster_url":  base_url + data["poster_path"],
         "cast": [f"{c['name']} as {c['character']}" for c in cast_data["cast"][:10]],
+        "backdrop_url": "https://image.tmdb.org/t/p/w1280" + data["backdrop_path"] if data.get("backdrop_path") else None,
     }
+    
+async def search_movies(query : str):
+    url = f"https://api.themoviedb.org/3/search/movie?api_key={settings.TMDB_API_KEY}&query={query}"
+    async with httpx.AsyncClient() as client:
+        response = await client.get(url)
+        data = response.json()
+        
+        return data["results"][:10]

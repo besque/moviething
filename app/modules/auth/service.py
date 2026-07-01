@@ -2,9 +2,38 @@ import bcrypt
 from datetime import datetime, timedelta, timezone
 from jose import jwt
 from app.core.config import settings
+from fastapi import Depends, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.database import get_db
+from app.modules.auth import repository
 
+oauth2_scheme = HTTPBearer() 
 
+async def get_current_user(credentials : HTTPAuthorizationCredentials = Depends(oauth2_scheme), db : AsyncSession = Depends(get_db)):
+    token = credentials.credentials
+    try :
+        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=["HS256"])
+        user_id = payload.get("sub")
+        if not user_id:
+            raise HTTPException(status_code=401, detail="invalid token")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=401, detail="token expired or invalid token")
+    # except jwt.InvalidTokenError:
+    #     raise HTTPException(status_code=401, detail="invalid token")
+    
+    user = await repository.get_user_by_id(db, int(user_id))
+    
+    if not user:
+        raise HTTPException(status_code=401, detail="user not found")
+    
+    return user
+        
 
+        
+        
 def hash_password(password):
     hashed= bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
     
@@ -30,3 +59,4 @@ def decode_access_token(token):
     except:
         print("token expired or tampered with")
         return None
+    

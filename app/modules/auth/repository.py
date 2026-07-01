@@ -23,3 +23,7 @@ async def create_user(db,username,email,hashed_password):
     
     return user
 
+async def get_user_by_id(db,user_id):
+    res= await db.execute(select(User).where(User.id==user_id))
+    
+    return res.scalar_one_or_none()

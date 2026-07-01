@@ -1,12 +1,17 @@
-# Ignore the virtual environment folder
+# Python
 venv/
-
-# Ignore your secrets
-.env
-
-# Ignore Python cache files
 __pycache__/
 *.pyc
+.env
 
-# Ignore Mac system files (if you are on a Mac)
+# Frontend
+node_modules/
+frontend/node_modules/
+dist/
+
+# Alembic
+*.pyc
+
+# OS
 .DS_Store
+Thumbs.db
