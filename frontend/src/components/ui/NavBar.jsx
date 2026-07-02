@@ -8,50 +8,56 @@ export default function NavBar() {
     const navigate = useNavigate()
     const loggedInUsername = localStorage.getItem("username")
 
+    function handleLogout() {
+        localStorage.removeItem("token")
+        localStorage.removeItem("username")
+        navigate("/login")
+    }
+
     const tabs = [
-    {
-        path: "/browse", label: "Browse", icon: (active) => (
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={active ? 2 : 1.5} className="w-4 h-4">
-                <circle cx="11" cy="11" r="8" />
-                <path d="m21 21-4.35-4.35" strokeLinecap="round" />
-            </svg>
-        )
-    },
-    {
-        path: "/swipe", label: "Swipe", icon: (active) => (
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={active ? 2 : 1.5} className="w-4 h-4">
-                <rect x="3" y="3" width="18" height="18" rx="3" />
-                <path d="M8 12h8M12 8l4 4-4 4" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-        )
-    },
-    {
-        path: "/feed", label: "Feed", icon: (active) => (
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={active ? 2 : 1.5} className="w-4 h-4">
-                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-                <circle cx="9" cy="7" r="4" />
-                <path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" strokeLinecap="round" />
-            </svg>
-        )
-    },
-    {
-        path: "/quiz", label: "Quiz", icon: (active) => (
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={active ? 2 : 1.5} className="w-4 h-4">
-                <circle cx="12" cy="12" r="10" />
-                <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" strokeLinecap="round" />
-                <circle cx="12" cy="17" r="0.5" fill="currentColor" />
-            </svg>
-        )
-    },
-    {
-        path: `/profile/${loggedInUsername}`, label: "Profile", icon: (active) => (
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={active ? 2 : 1.5} className="w-4 h-4">
-                <circle cx="12" cy="8" r="4" />
-                <path d="M4 20c0-4 3.6-7 8-7s8 3 8 7" strokeLinecap="round" />
-            </svg>
-        )
-    },
-]
+        {
+            path: "/browse", label: "Browse", icon: (active) => (
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={active ? 2 : 1.5} className="w-4 h-4">
+                    <circle cx="11" cy="11" r="8" />
+                    <path d="m21 21-4.35-4.35" strokeLinecap="round" />
+                </svg>
+            )
+        },
+        {
+            path: "/swipe", label: "Swipe", icon: (active) => (
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={active ? 2 : 1.5} className="w-4 h-4">
+                    <rect x="3" y="3" width="18" height="18" rx="3" />
+                    <path d="M8 12h8M12 8l4 4-4 4" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+            )
+        },
+        {
+            path: "/feed", label: "Feed", icon: (active) => (
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={active ? 2 : 1.5} className="w-4 h-4">
+                    <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                    <circle cx="9" cy="7" r="4" />
+                    <path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" strokeLinecap="round" />
+                </svg>
+            )
+        },
+        {
+            path: "/quiz", label: "Quiz", icon: (active) => (
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={active ? 2 : 1.5} className="w-4 h-4">
+                    <circle cx="12" cy="12" r="10" />
+                    <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" strokeLinecap="round" />
+                    <circle cx="12" cy="17" r="0.5" fill="currentColor" />
+                </svg>
+            )
+        },
+        {
+            path: `/profile/${loggedInUsername}`, label: "Profile", icon: (active) => (
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={active ? 2 : 1.5} className="w-4 h-4">
+                    <circle cx="12" cy="8" r="4" />
+                    <path d="M4 20c0-4 3.6-7 8-7s8 3 8 7" strokeLinecap="round" />
+                </svg>
+            )
+        },
+    ]
 
 
     const hide = ["/login", "/register"].includes(location.pathname)
@@ -101,6 +107,16 @@ export default function NavBar() {
                         </button>
                     )
                 })}
+                <button
+                    onClick={handleLogout}
+                    className="relative flex items-center gap-2 px-4 py-2 rounded-xl transition-all duration-200"
+                    style={{ color: "rgba(255,255,255,0.35)" }}
+                >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} className="w-4 h-4">
+                        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                    <span className="text-xs font-medium">Logout</span>
+                </button>
             </motion.div>
         </div>
     )

@@ -69,7 +69,15 @@ export default function MovieDetail() {
         if (!newWatched && !newWatchlist && newRating === 0) return
         try {
             const status = newWatchlist ? "want_to_watch" : "watched"
-            await recordSwipe(parseInt(id), status, "watched", newRating > 0 ? newRating : null)
+            await recordSwipe(
+                parseInt(id),
+                status,
+                "discovery",
+                newRating > 0 ? newRating : null,
+                movie.title,
+                movie.poster_url,
+                movie.runtime
+            )
             setSaved(true)
             setTimeout(() => setSaved(false), 1500)
         } catch (e) { }
@@ -246,17 +254,17 @@ export default function MovieDetail() {
                         >
                             <p className="text-xs uppercase tracking-widest text-white/30 text-center">Rate</p>
                             <div className="flex justify-center">
-                                <StarRating value={rating} 
-                                onChange={(val) => {
-                                    setRating(val)
-                                    setWatched(true)
-                                    autoSave(val, watched, watchlist) 
-                                    
+                                <StarRating value={rating}
+                                    onChange={(val) => {
+                                        setRating(val)
+                                        setWatched(true)
+                                        autoSave(val, watched, watchlist)
+
                                     }} />
                             </div>
                         </div>
 
-                       
+
 
                         {/* Activity */}
                         <div
