@@ -7,3 +7,4 @@ export const updateProfile    = (data)            => apiFetch(`/api/users/me`, {
 export const getFollowStatus = (username) => apiFetch(`/api/users/${username}/follow-status`)
 export const followUser      = (id) => apiFetch("/api/social/follow",   { method: "POST", body: JSON.stringify({ following_id: id }) })
 export const unfollowUser    = (id) => apiFetch("/api/social/unfollow", { method: "POST", body: JSON.stringify({ following_id: id }) })
+export const getWatchedMovies = (username, sort, status = "watched") => apiFetch(`/api/users/${username}/movies?sort=${sort}&status=${status}`)

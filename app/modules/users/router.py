@@ -85,6 +85,7 @@ async def get_activity(username: str, db: AsyncSession = Depends(get_db)):
 async def get_watched_movies(
     username: str,
     sort:   str = "recent",   # recent | rating
+    status  : str = "watched",  
     db:     AsyncSession = Depends(get_db)
 ):
     result = await db.execute(select(User).where(User.username == username))
@@ -94,7 +95,7 @@ async def get_watched_movies(
 
     q = select(UserMovie).where(
         UserMovie.user_id == user.id,
-        UserMovie.status  == "watched"
+        UserMovie.status  == status
     )
     if sort == "rating":
         q = q.order_by(UserMovie.rating.desc().nullslast())

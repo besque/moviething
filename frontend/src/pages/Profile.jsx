@@ -327,6 +327,9 @@ export default function Profile() {
   const [isFollowing, setIsFollowing] = useState(false)
   const [targetUserId, setTargetUserId] = useState(null)
   const [followLoading, setFollowLoading] = useState(false)
+  const [sort, setSort] = useState("recent");
+  const [view, setView] = useState("watched"); // watched | want_to_watch
+
 
   // Determine if this is the logged-in user's own profile
   const loggedInUser = localStorage.getItem("username"); // store this on login
@@ -339,7 +342,7 @@ export default function Profile() {
 
     Promise.all([
       getProfile(username),
-      getWatchedMovies(username, sort),
+      getWatchedMovies(username, sort, view),
     ]).then(([prof, movs]) => {
       setProfile(prof);
       setMovies(movs);
@@ -353,7 +356,7 @@ export default function Profile() {
       }).catch(() => { })
     }
 
-  }, [username, sort]);
+  }, [username, sort, view]);
 
   const formatRuntime = (mins) => {
     const h = Math.floor(mins / 60);
@@ -567,10 +570,10 @@ export default function Profile() {
           marginBottom: 20,
         }}>
           <h2 style={{ fontSize: 16, fontWeight: 600, margin: 0, textTransform: "uppercase", letterSpacing: "0.08em" }}>
-            Watched
+            {view === "watched" ? "Watched" : "Watchlist"}
           </h2>
           <div style={{ display: "flex", gap: 8 }}>
-            {["recent", "rating"].map(s => (
+            {view === "watched" && ["recent", "rating"].map(s => (
               <button key={s} onClick={() => setSort(s)} style={{
                 padding: "6px 16px",
                 borderRadius: 20,
@@ -587,6 +590,24 @@ export default function Profile() {
                 {s === "recent" ? "Recently Watched" : "By Rating"}
               </button>
             ))}
+
+            <button
+              onClick={() => setView(v => v === "watched" ? "want_to_watch" : "watched")}
+              style={{
+                padding: "6px 16px",
+                borderRadius: 20,
+                border: "1px solid",
+                borderColor: view === "want_to_watch" ? "#6366f1" : "var(--color-border)",
+                background: view === "want_to_watch" ? "rgba(99,102,241,0.15)" : "transparent",
+                color: view === "want_to_watch" ? "#6366f1" : "var(--color-text-muted)",
+                cursor: "pointer",
+                fontSize: 13,
+                fontWeight: 500,
+                transition: "all 0.15s",
+              }}
+            >
+              {view === "want_to_watch" ? "← Watched" : "Watchlist"}
+            </button>
           </div>
         </div>
 
@@ -637,13 +658,8 @@ export default function Profile() {
         </div>
 
         {movies.length === 0 && (
-          <div style={{
-            textAlign: "center",
-            padding: "60px 0",
-            color: "var(--color-text-muted)",
-            fontSize: 15,
-          }}>
-            No movies watched yet.
+          <div style={{ textAlign: "center", padding: "60px 0", color: "var(--color-text-muted)", fontSize: 15 }}>
+            {view === "watched" ? "No movies watched yet." : "Watchlist is empty."}
           </div>
         )}
       </div>
