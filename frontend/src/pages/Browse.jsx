@@ -1,8 +1,7 @@
-import { useState, useEffect, useRef, useCallback } from "react"
-import { apiFetch } from "@/api/client"
-import { useNavigate } from "react-router-dom"
-
-const IMAGE_BASE = "https://image.tmdb.org/t/p/w300"
+import { useState, useEffect, useRef } from "react"
+import { Link, useSearchParams } from "react-router-dom"
+import { discoverMovies, searchMovies } from "@/api/movies"
+import { getPosterUrl } from "@/lib/utils"
 
 const GENRES = [
     { id: null,  label: "All" },
@@ -20,181 +19,311 @@ const GENRES = [
 ]
 
 function MovieCard({ movie }) {
-    const navigate = useNavigate()
-    const [hovered, setHovered] = useState(false)
+    const posterUrl = getPosterUrl(movie.poster_path ?? movie.poster_url, "w300")
 
     return (
-        <div
-            onClick={() => navigate(`/movie/${movie.id}`)}
-            onMouseEnter={() => setHovered(true)}
-            onMouseLeave={() => setHovered(false)}
-            style={{
-                position: "relative",
-                aspectRatio: "2/3",
-                borderRadius: 10,
-                overflow: "hidden",
-                cursor: "pointer",
-                background: "var(--color-surface)",
-                transform: hovered ? "scale(1.03)" : "scale(1)",
-                transition: "transform 0.2s ease",
-            }}
+        <Link
+            to={`/movie/${movie.id}`}
+            className="group relative block aspect-[2/3] rounded-[10px] overflow-hidden bg-[var(--color-surface)] transition-transform duration-200 hover:scale-[1.03] focus-visible:scale-[1.03] focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
         >
-            {movie.poster_path ? (
+            {posterUrl ? (
                 <img
-                    src={IMAGE_BASE + movie.poster_path}
+                    src={posterUrl}
                     alt={movie.title}
                     loading="lazy"
-                    style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                    className="w-full h-full object-cover block"
                 />
             ) : (
-                <div style={{
-                    width: "100%", height: "100%",
-                    display: "flex", alignItems: "center", justifyContent: "center",
-                    color: "var(--color-text-muted)", fontSize: 12, padding: 8, textAlign: "center"
-                }}>
+                <div className="w-full h-full flex items-center justify-center text-[var(--color-text-muted)] text-xs p-2 text-center">
                     {movie.title}
                 </div>
             )}
 
-            {/* Hover overlay */}
-            <div style={{
-                position: "absolute", inset: 0,
-                background: "linear-gradient(to top, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0.2) 50%, transparent 100%)",
-                opacity: hovered ? 1 : 0,
-                transition: "opacity 0.2s ease",
-                display: "flex", flexDirection: "column", justifyContent: "flex-end",
-                padding: "10px 8px",
-            }}>
-                <div style={{ fontSize: 12, fontWeight: 600, color: "#fff", lineHeight: 1.3 }}>
+            {/* Caption overlay: visible on touch/mobile, hover, and keyboard focus */}
+            <div
+                className="
+                    absolute inset-0 flex flex-col justify-end px-2 py-2.5
+                    opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-visible:opacity-100
+                    transition-opacity duration-200
+                "
+                style={{
+                    background: "linear-gradient(to top, rgba(0,0,0,0.88) 0%, rgba(0,0,0,0.28) 55%, transparent 100%)",
+                }}
+            >
+                <div className="text-xs font-semibold text-white leading-tight line-clamp-2">
                     {movie.title}
                 </div>
-                <div style={{ fontSize: 11, color: "rgba(255,255,255,0.6)", marginTop: 2 }}>
+                <div className="text-[11px] text-white/65 mt-0.5">
                     {movie.release_date?.slice(0, 4)}
                     {movie.vote_average > 0 && (
-                        <span style={{ color: "var(--color-accent)", marginLeft: 6 }}>
+                        <span className="ml-1.5" style={{ color: "var(--color-accent)" }}>
                             ★ {movie.vote_average.toFixed(1)}
                         </span>
                     )}
                 </div>
             </div>
-        </div>
+        </Link>
     )
 }
 
 export default function Browse() {
-    const [query, setQuery]               = useState("")
-    const [searchResults, setSearchResults] = useState([])
-    const [movies, setMovies]             = useState([])
-    const [genre, setGenre]               = useState(null)
-    const [page, setPage]                 = useState(1)
-    const [loadingMore, setLoadingMore]   = useState(false)
-    const [searching, setSearching]       = useState(false)
-    const debounceRef                     = useRef(null)
+    const [searchParams, setSearchParams] = useSearchParams()
+    const query = searchParams.get("q") || ""
+    const rawGenre = searchParams.get("genre")
+    const parsedGenre = rawGenre ? Number(rawGenre) : null
+    const genre = GENRES.some(g => g.id === parsedGenre) ? parsedGenre : null
 
-    // Load discover grid
+    const [searchResults, setSearchResults] = useState([])
+    const [movies, setMovies] = useState([])
+    const [page, setPage] = useState(1)
+    const [hasMore, setHasMore] = useState(true)
+    const [loadingDiscover, setLoadingDiscover] = useState(true)
+    const [loadingMore, setLoadingMore] = useState(false)
+    const [searching, setSearching] = useState(false)
+    const [discoverError, setDiscoverError] = useState("")
+    const [searchError, setSearchError] = useState("")
+
+    const debounceRef = useRef(null)
+    const discoverSeqRef = useRef(0)
+    const searchSeqRef = useRef(0)
+    const discoverAbortRef = useRef(null)
+    const loadMoreAbortRef = useRef(null)
+    const searchAbortRef = useRef(null)
+
+    const trimmedQuery = query.trim()
+
+    function handleQueryChange(nextValue) {
+        const next = new URLSearchParams(searchParams)
+        if (nextValue) next.set("q", nextValue)
+        else next.delete("q")
+        setSearchParams(next, { replace: true })
+    }
+
+    function handleGenreChange(nextGenreId) {
+        const next = new URLSearchParams(searchParams)
+        if (nextGenreId === null) next.delete("genre")
+        else next.set("genre", String(nextGenreId))
+        setSearchParams(next)
+    }
+
+    // Load discover grid when genre changes
     useEffect(() => {
-        const params = new URLSearchParams({ page: 1 })
-        if (genre) params.set("genre_id", genre)
+        discoverAbortRef.current?.abort()
+        loadMoreAbortRef.current?.abort()
+
+        const seq = ++discoverSeqRef.current
+        const controller = new AbortController()
+        discoverAbortRef.current = controller
+
+        setLoadingDiscover(true)
+        setLoadingMore(false)
+        setDiscoverError("")
         setPage(1)
-        apiFetch(`/api/movies/discover?${params}`)
-            .then(data => setMovies(data))
-            .catch(() => {})
+        setHasMore(true)
+
+        discoverMovies(genre, 1, { signal: controller.signal })
+            .then(data => {
+                if (seq !== discoverSeqRef.current) return
+                const list = Array.isArray(data) ? data : []
+                setMovies(list)
+                setHasMore(list.length > 0)
+                setLoadingDiscover(false)
+            })
+            .catch(err => {
+                if (err?.name === "AbortError" || seq !== discoverSeqRef.current) return
+                setMovies([])
+                setHasMore(false)
+                setDiscoverError(err?.message || "Could not load movies.")
+                setLoadingDiscover(false)
+            })
+
+        return () => controller.abort()
     }, [genre])
 
-    // Search with debounce
+    // Search with debounce + AbortController + sequence guard
     useEffect(() => {
         clearTimeout(debounceRef.current)
-        if (!query.trim()) {
+        searchAbortRef.current?.abort()
+
+        if (!trimmedQuery) {
+            searchSeqRef.current += 1
             setSearchResults([])
             setSearching(false)
+            setSearchError("")
             return
         }
+
         setSearching(true)
+        setSearchError("")
+
         debounceRef.current = setTimeout(() => {
-            apiFetch(`/api/movies/search?q=${encodeURIComponent(query)}`)
-                .then(data => setSearchResults(data))
-                .catch(() => setSearchResults([]))
+            const seq = ++searchSeqRef.current
+            const controller = new AbortController()
+            searchAbortRef.current = controller
+
+            searchMovies(trimmedQuery, { signal: controller.signal })
+                .then(data => {
+                    if (seq !== searchSeqRef.current) return
+                    setSearchResults(Array.isArray(data) ? data : [])
+                    setSearching(false)
+                })
+                .catch(err => {
+                    if (err?.name === "AbortError" || seq !== searchSeqRef.current) return
+                    setSearchResults([])
+                    setSearchError(err?.message || "Search failed.")
+                    setSearching(false)
+                })
         }, 300)
-        return () => clearTimeout(debounceRef.current)
-    }, [query])
+
+        return () => {
+            clearTimeout(debounceRef.current)
+            searchAbortRef.current?.abort()
+        }
+    }, [trimmedQuery])
 
     const loadMore = async () => {
+        if (loadingMore || !hasMore) return
+
+        loadMoreAbortRef.current?.abort()
+        const seq = discoverSeqRef.current
+        const controller = new AbortController()
+        loadMoreAbortRef.current = controller
+
         setLoadingMore(true)
+        setDiscoverError("")
         const nextPage = page + 1
-        const params = new URLSearchParams({ page: nextPage })
-        if (genre) params.set("genre_id", genre)
+
         try {
-            const data = await apiFetch(`/api/movies/discover?${params}`)
-            setMovies(prev => [...prev, ...data])
+            const data = await discoverMovies(genre, nextPage, { signal: controller.signal })
+            if (seq !== discoverSeqRef.current) return
+
+            const incoming = Array.isArray(data) ? data : []
+            const existingIds = new Set(movies.map(m => m.id))
+            const fresh = incoming.filter(m => !existingIds.has(m.id))
+
+            setMovies(prev => {
+                const seen = new Set(prev.map(m => m.id))
+                return [...prev, ...incoming.filter(m => !seen.has(m.id))]
+            })
             setPage(nextPage)
+            if (incoming.length === 0 || fresh.length === 0) {
+                setHasMore(false)
+            }
+        } catch (err) {
+            if (err?.name === "AbortError" || seq !== discoverSeqRef.current) return
+            setDiscoverError(err?.message || "Could not load more movies.")
         } finally {
-            setLoadingMore(false)
+            if (seq === discoverSeqRef.current) {
+                setLoadingMore(false)
+            }
         }
     }
 
-    const displayMovies = query.trim() ? searchResults : movies
+    const isSearchMode = Boolean(trimmedQuery)
+    const displayMovies = isSearchMode ? searchResults : movies
+    const activeError = isSearchMode ? searchError : discoverError
+    const isInitialLoading = isSearchMode ? searching : loadingDiscover
 
     return (
-        <div style={{
-            minHeight: "100vh",
-            background: "var(--color-bg)",
-            color: "var(--color-text)",
-            paddingTop: 80,
-            paddingBottom: 60,
-        }}>
+        <div
+            style={{
+                minHeight: "100vh",
+                background: "var(--color-bg)",
+                color: "var(--color-text)",
+                paddingTop: 80,
+                paddingBottom: 60,
+            }}
+        >
             <div style={{ maxWidth: 1200, margin: "0 auto", padding: "0 24px" }}>
-
                 {/* Search bar */}
                 <div style={{ marginBottom: 28 }}>
                     <div style={{ position: "relative", maxWidth: 560 }}>
                         <svg
-                            viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth={1.5}
+                            aria-hidden="true"
                             style={{
-                                position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)",
-                                width: 16, height: 16, color: "var(--color-text-muted)", pointerEvents: "none"
+                                position: "absolute",
+                                left: 14,
+                                top: "50%",
+                                transform: "translateY(-50%)",
+                                width: 16,
+                                height: 16,
+                                color: "var(--color-text-muted)",
+                                pointerEvents: "none",
                             }}
                         >
-                            <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35" strokeLinecap="round"/>
+                            <circle cx="11" cy="11" r="8" />
+                            <path d="m21 21-4.35-4.35" strokeLinecap="round" />
                         </svg>
                         <input
                             type="text"
                             value={query}
-                            onChange={e => setQuery(e.target.value)}
+                            onChange={e => handleQueryChange(e.target.value)}
                             placeholder="Search movies..."
+                            aria-label="Search movies"
                             style={{
                                 width: "100%",
                                 background: "var(--color-surface)",
                                 border: "1px solid var(--color-border)",
                                 borderRadius: 12,
-                                padding: "12px 16px 12px 40px",
+                                padding: query ? "12px 40px 12px 40px" : "12px 16px 12px 40px",
                                 color: "var(--color-text)",
                                 fontSize: 14,
                                 outline: "none",
                                 boxSizing: "border-box",
                                 transition: "border-color 0.15s",
                             }}
-                            onFocus={e => e.target.style.borderColor = "var(--color-accent)"}
-                            onBlur={e => e.target.style.borderColor = "var(--color-border)"}
+                            onFocus={e => { e.target.style.borderColor = "var(--color-accent)" }}
+                            onBlur={e => { e.target.style.borderColor = "var(--color-border)" }}
                         />
+                        {query && (
+                            <button
+                                type="button"
+                                onClick={() => handleQueryChange("")}
+                                aria-label="Clear search"
+                                style={{
+                                    position: "absolute",
+                                    right: 10,
+                                    top: "50%",
+                                    transform: "translateY(-50%)",
+                                    width: 24,
+                                    height: 24,
+                                    borderRadius: "50%",
+                                    border: "none",
+                                    background: "rgba(255,255,255,0.08)",
+                                    color: "var(--color-text-muted)",
+                                    cursor: "pointer",
+                                    display: "flex",
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                    fontSize: 14,
+                                    lineHeight: 1,
+                                }}
+                            >
+                                ×
+                            </button>
+                        )}
                     </div>
                 </div>
 
                 {/* Genre pills — only show when not searching */}
-                {!query.trim() && (
-                    <div style={{
-                        display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 28
-                    }}>
+                {!isSearchMode && (
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 28 }}>
                         {GENRES.map(g => (
                             <button
-                                key={g.id}
-                                onClick={() => setGenre(g.id)}
+                                key={g.id ?? "all"}
+                                type="button"
+                                onClick={() => handleGenreChange(g.id)}
                                 style={{
                                     padding: "6px 16px",
                                     borderRadius: 20,
                                     border: "1px solid",
                                     borderColor: genre === g.id ? "var(--color-accent)" : "var(--color-border)",
-                                    background:  genre === g.id ? "var(--color-accent-dim)" : "transparent",
-                                    color:       genre === g.id ? "var(--color-accent)" : "var(--color-text-muted)",
+                                    background: genre === g.id ? "var(--color-accent-dim)" : "transparent",
+                                    color: genre === g.id ? "var(--color-accent)" : "var(--color-text-muted)",
                                     cursor: "pointer",
                                     fontSize: 13,
                                     fontWeight: 500,
@@ -209,42 +338,83 @@ export default function Browse() {
                 )}
 
                 {/* Section label */}
-                <div style={{
-                    fontSize: 12, fontWeight: 600, letterSpacing: "0.1em",
-                    textTransform: "uppercase", color: "var(--color-text-muted)",
-                    marginBottom: 16,
-                }}>
-                    {query.trim()
-                        ? `${searchResults.length} results for "${query}"`
-                        : GENRES.find(g => g.id === genre)?.label ?? "Popular"
-                    }
+                <div
+                    style={{
+                        fontSize: 12,
+                        fontWeight: 600,
+                        letterSpacing: "0.1em",
+                        textTransform: "uppercase",
+                        color: "var(--color-text-muted)",
+                        marginBottom: 16,
+                    }}
+                >
+                    {isSearchMode
+                        ? searching
+                            ? `Searching for "${trimmedQuery}"...`
+                            : searchError
+                                ? "Search error"
+                                : `${searchResults.length} result${searchResults.length === 1 ? "" : "s"} for "${trimmedQuery}"`
+                        : GENRES.find(g => g.id === genre)?.label ?? "Popular"}
                 </div>
+
+                {/* Error state */}
+                {activeError && (
+                    <div
+                        role="alert"
+                        style={{
+                            marginBottom: 20,
+                            padding: "12px 16px",
+                            borderRadius: 12,
+                            border: "1px solid rgba(239,68,68,0.35)",
+                            background: "rgba(239,68,68,0.1)",
+                            color: "#fca5a5",
+                            fontSize: 14,
+                        }}
+                    >
+                        {activeError}
+                    </div>
+                )}
 
                 {/* Movie grid */}
-                <div style={{
-                    display: "grid",
-                    gridTemplateColumns: "repeat(auto-fill, minmax(130px, 1fr))",
-                    gap: 12,
-                }}>
-                    {displayMovies.map(movie => (
-                        <MovieCard key={movie.id} movie={movie} />
-                    ))}
-                </div>
+                {displayMovies.length > 0 && (
+                    <div
+                        style={{
+                            display: "grid",
+                            gridTemplateColumns: "repeat(auto-fill, minmax(130px, 1fr))",
+                            gap: 12,
+                        }}
+                    >
+                        {displayMovies.map(movie => (
+                            <MovieCard key={movie.id} movie={movie} />
+                        ))}
+                    </div>
+                )}
 
-                {/* Empty state */}
-                {displayMovies.length === 0 && (
-                    <div style={{
-                        textAlign: "center", padding: "80px 0",
-                        color: "var(--color-text-muted)", fontSize: 15,
-                    }}>
-                        {query.trim() ? "No results found." : "Loading..."}
+                {/* Loading / Empty state */}
+                {displayMovies.length === 0 && !activeError && (
+                    <div
+                        style={{
+                            textAlign: "center",
+                            padding: "80px 0",
+                            color: "var(--color-text-muted)",
+                            fontSize: 15,
+                        }}
+                    >
+                        {isInitialLoading
+                            ? isSearchMode
+                                ? "Searching..."
+                                : "Loading..."
+                            : isSearchMode
+                                ? "No results found."
+                                : "No movies found."}
                     </div>
                 )}
 
                 {/* Load more — only in discover mode */}
-                {!query.trim() && movies.length > 0 && (
+                {!isSearchMode && movies.length > 0 && hasMore && (
                     <div style={{ textAlign: "center", marginTop: 40 }}>
                         <button
+                            type="button"
                             onClick={loadMore}
                             disabled={loadingMore}
                             style={{

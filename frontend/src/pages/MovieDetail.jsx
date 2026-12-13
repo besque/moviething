@@ -1,8 +1,8 @@
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import { useParams, useNavigate } from "react-router-dom"
-import { motion, AnimatePresence } from "framer-motion"
-import { apiFetch } from "@/api/client"
-import { recordSwipe } from "@/api/swipe"
+import { motion } from "framer-motion"
+import { getMovieDetail } from "@/api/movies"
+import { recordSwipe, deleteSwipe, getUserMovie } from "@/api/swipe"
 import StarRating from "@/components/ui/StarRating"
 
 function EyeIcon({ filled }) {
@@ -10,14 +10,6 @@ function EyeIcon({ filled }) {
         <svg viewBox="0 0 24 24" fill="none" className="w-6 h-6" stroke="currentColor" strokeWidth={1.5}>
             <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7z" />
             <circle cx="12" cy="12" r="3" fill={filled ? "currentColor" : "none"} />
-        </svg>
-    )
-}
-
-function HeartIcon({ filled }) {
-    return (
-        <svg viewBox="0 0 24 24" className="w-6 h-6" fill={filled ? "currentColor" : "none"} stroke="currentColor" strokeWidth={1.5}>
-            <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
         </svg>
     )
 }
@@ -40,61 +32,179 @@ export default function MovieDetail() {
     const [error, setError] = useState("")
     const [rating, setRating] = useState(0)
     const [watched, setWatched] = useState(false)
-    const [liked, setLiked] = useState(false)
     const [watchlist, setWatchlist] = useState(false)
     const [saving, setSaving] = useState(false)
     const [saved, setSaved] = useState(false)
+    const [saveError, setSaveError] = useState("")
+    const savedTimerRef = useRef(null)
 
     useEffect(() => {
-        apiFetch(`/api/movies/${id}`)
-            .then(data => { setMovie(data); setLoading(false) })
-            .catch(() => { setError("Could not load movie"); setLoading(false) })
-    }, [id])
+        const controller = new AbortController()
+        clearTimeout(savedTimerRef.current)
 
-    useEffect(() => {
-        apiFetch(`/api/swipe/${id}`)
+        setMovie(null)
+        setLoading(true)
+        setError("")
+        setRating(0)
+        setWatched(false)
+        setWatchlist(false)
+        setSaving(false)
+        setSaved(false)
+        setSaveError("")
+
+        getMovieDetail(id, { signal: controller.signal })
+            .then(data => {
+                setMovie(data)
+                setLoading(false)
+            })
+            .catch(err => {
+                if (err?.name === "AbortError") return
+                setError(err?.message || "Could not load movie")
+                setLoading(false)
+            })
+
+        getUserMovie(id, { signal: controller.signal })
             .then(data => {
                 if (data) {
-                    if (data.status === "watched") setWatched(true)
-                    if (data.status === "want_to_watch") setWatchlist(true)
-                    if (data.rating) setRating(data.rating)
+                    setWatched(data.status === "watched")
+                    setWatchlist(data.status === "want_to_watch")
+                    setRating(data.rating || 0)
                 }
             })
-            .catch(() => { })
+            .catch(err => {
+                if (err?.name === "AbortError") return
+            })
+
+        return () => {
+            controller.abort()
+            clearTimeout(savedTimerRef.current)
+        }
     }, [id])
 
-
+    function triggerSavedFeedback() {
+        clearTimeout(savedTimerRef.current)
+        setSaved(true)
+        savedTimerRef.current = setTimeout(() => setSaved(false), 1500)
+    }
 
     async function autoSave(newRating, newWatched, newWatchlist) {
+        if (!movie) return
         if (!newWatched && !newWatchlist && newRating === 0) return
+
+        setSaving(true)
+        setSaved(false)
+        setSaveError("")
         try {
             const status = newWatchlist ? "want_to_watch" : "watched"
             await recordSwipe(
-                parseInt(id),
+                parseInt(id, 10),
                 status,
                 "discovery",
                 newRating > 0 ? newRating : null,
                 movie.title,
-                movie.poster_url,
-                movie.runtime
+                movie.poster_path ?? movie.poster_url ?? null,
+                movie.runtime ?? null
             )
-            setSaved(true)
-            setTimeout(() => setSaved(false), 1500)
-        } catch (e) { }
+            triggerSavedFeedback()
+        } catch (err) {
+            setSaveError(err?.message || "Could not save changes")
+        } finally {
+            setSaving(false)
+        }
     }
 
-    if (loading) return (
-        <div className="min-h-screen flex items-center justify-center">
-            <div className="w-8 h-8 border-2 border-amber-400 border-t-transparent rounded-full animate-spin" />
-        </div>
-    )
-    if (error) return <div className="p-8 text-red-400">{error}</div>
+    async function handleRemove() {
+        if (!movie) return
+
+        setSaving(true)
+        setSaved(false)
+        setSaveError("")
+        try {
+            await deleteSwipe(parseInt(id, 10))
+            triggerSavedFeedback()
+        } catch (err) {
+            setSaveError(err?.message || "Could not remove movie")
+        } finally {
+            setSaving(false)
+        }
+    }
+
+    function handleToggleWatch() {
+        if (saving) return
+        if (watched) {
+            setWatched(false)
+            setWatchlist(false)
+            setRating(0)
+            handleRemove()
+        } else {
+            setWatched(true)
+            setWatchlist(false)
+            autoSave(rating, true, false)
+        }
+    }
+
+    function handleToggleWatchlist() {
+        if (saving) return
+        if (watchlist) {
+            setWatchlist(false)
+            setWatched(false)
+            setRating(0)
+            handleRemove()
+        } else {
+            setWatchlist(true)
+            setWatched(false)
+            setRating(0)
+            autoSave(0, false, true)
+        }
+    }
+
+    function handleRatingChange(val) {
+        if (saving) return
+        if (val <= 0) {
+            setRating(0)
+            if (watched) {
+                autoSave(0, true, false)
+            }
+            return
+        }
+        setRating(val)
+        setWatched(true)
+        setWatchlist(false)
+        autoSave(val, true, false)
+    }
+
+    if (loading) {
+        return (
+            <div className="min-h-screen flex items-center justify-center pt-20">
+                <div className="w-8 h-8 border-2 border-amber-400 border-t-transparent rounded-full animate-spin" />
+            </div>
+        )
+    }
+    if (error) return <div className="min-h-screen pt-24 px-8 text-red-400">{error}</div>
     if (!movie) return null
 
-    return (
-        <div className="min-h-screen pb-28 overflow-hidden pt-20 px-8">
-            {/* Full bleed hero backdrop */}
+    const actions = [
+        {
+            key: "watch",
+            label: "Watch",
+            active: watched,
+            toggle: handleToggleWatch,
+            color: "#4ade80",
+            icon: <EyeIcon filled={watched} />,
+        },
+        {
+            key: "watchlist",
+            label: "Watchlist",
+            active: watchlist,
+            toggle: handleToggleWatchlist,
+            color: "#60a5fa",
+            icon: <ClockIcon filled={watchlist} />,
+        },
+    ]
 
+    return (
+        <div className="min-h-screen pb-28 overflow-x-hidden pt-20 px-4 sm:px-8 relative">
+            {/* Full bleed hero backdrop */}
             {movie.backdrop_url && (
                 <div
                     className="absolute top-0 left-0 right-0 h-80 pointer-events-none"
@@ -104,15 +214,16 @@ export default function MovieDetail() {
                         backgroundPosition: "center top",
                         opacity: 0.35,
                         maskImage: "linear-gradient(to bottom, rgba(0,0,0,1) 0%, transparent 100%)",
-                        WebkitMaskImage: "linear-gradient(to bottom, rgba(0,0,0,1) 0%, transparent 100%)"
+                        WebkitMaskImage: "linear-gradient(to bottom, rgba(0,0,0,1) 0%, transparent 100%)",
                     }}
                 />
             )}
 
-            <div className="relative z-10 max-w-6xl mx-auto px-6 pt-8">
+            <div className="relative z-10 max-w-6xl mx-auto px-2 sm:px-6 pt-6 sm:pt-8">
                 <button
+                    type="button"
                     onClick={() => navigate(-1)}
-                    className="text-sm text-white/40 hover:text-white/80 transition-colors mb-6 flex items-center gap-2"
+                    className="text-sm text-white/40 hover:text-white/80 transition-colors mb-6 flex items-center gap-2 cursor-pointer"
                 >
                     ← Back
                 </button>
@@ -122,10 +233,10 @@ export default function MovieDetail() {
                     initial={{ opacity: 0, y: 20 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.4 }}
-                    className="flex gap-8 items-start"
+                    className="flex flex-col md:flex-row gap-8 items-center md:items-start"
                 >
                     {/* LEFT — poster */}
-                    <div className="shrink-0 w-48">
+                    <div className="shrink-0 w-44 sm:w-48 mx-auto md:mx-0">
                         {movie.poster_url ? (
                             <img
                                 src={movie.poster_url}
@@ -139,24 +250,28 @@ export default function MovieDetail() {
                     </div>
 
                     {/* MIDDLE — all movie info */}
-                    <div className="flex flex-col gap-5 flex-1 min-w-0 pt-2">
+                    <div className="flex flex-col gap-5 flex-1 min-w-0 w-full pt-2">
                         {/* Title + year */}
                         <div>
                             <div className="flex items-baseline gap-3 flex-wrap">
-                                <h1 className="text-4xl font-bold tracking-tight">{movie.title}</h1>
-                                <span className="text-2xl text-white/40 font-light">
+                                <h1 className="text-3xl sm:text-4xl font-bold tracking-tight">{movie.title}</h1>
+                                <span className="text-xl sm:text-2xl text-white/40 font-light">
                                     {movie.release_date?.slice(0, 4)}
                                 </span>
                             </div>
-                            <div className="flex gap-3 text-sm text-white/40 mt-1">
-                                <span>{movie.runtime} mins</span>
-                            </div>
+                            {movie.runtime && (
+                                <div className="flex gap-3 text-sm text-white/40 mt-1">
+                                    <span>{movie.runtime} mins</span>
+                                </div>
+                            )}
                         </div>
 
-                        {/* Tagline placeholder */}
-                        <p className="text-xs uppercase tracking-widest text-white/30">
-                            {movie.genre?.join(" · ")}
-                        </p>
+                        {/* Genres */}
+                        {movie.genre?.length > 0 && (
+                            <p className="text-xs uppercase tracking-widest text-white/30">
+                                {movie.genre.join(" · ")}
+                            </p>
+                        )}
 
                         {/* Overview */}
                         <p className="text-sm text-white/65 leading-relaxed max-w-2xl">
@@ -164,69 +279,51 @@ export default function MovieDetail() {
                         </p>
 
                         {/* Cast section */}
-                        <div>
-                            <p className="text-xs uppercase tracking-widest text-white/30 mb-3">Cast</p>
-                            <div className="flex flex-wrap gap-2">
-                                {movie.cast?.map(member => (
-                                    <span
-                                        key={member}
-                                        className="text-xs px-3 py-1.5 rounded-full text-white/60"
-                                        style={{
-                                            background: "rgba(255,255,255,0.05)",
-                                            border: "1px solid rgba(255,255,255,0.08)"
-                                        }}
-                                    >
-                                        {member}
-                                    </span>
-                                ))}
+                        {movie.cast?.length > 0 && (
+                            <div>
+                                <p className="text-xs uppercase tracking-widest text-white/30 mb-3">Cast</p>
+                                <div className="flex flex-wrap gap-2">
+                                    {movie.cast.map((member, idx) => (
+                                        <span
+                                            key={`${member}-${idx}`}
+                                            className="text-xs px-3 py-1.5 rounded-full text-white/60"
+                                            style={{
+                                                background: "rgba(255,255,255,0.05)",
+                                                border: "1px solid rgba(255,255,255,0.08)",
+                                            }}
+                                        >
+                                            {member}
+                                        </span>
+                                    ))}
+                                </div>
                             </div>
-                        </div>
+                        )}
                     </div>
 
                     {/* RIGHT — actions sidebar */}
-                    <div className="shrink-0 w-56 flex flex-col gap-3 pt-2">
-
-                        {/* Watch / Like / Watchlist icons */}
+                    <div className="shrink-0 w-full md:w-56 flex flex-col gap-3 pt-2">
+                        {/* Watch / Watchlist icons */}
                         <div
                             className="rounded-xl p-4"
                             style={{
                                 background: "rgba(255,255,255,0.04)",
-                                border: "1px solid rgba(255,255,255,0.08)"
+                                border: "1px solid rgba(255,255,255,0.08)",
                             }}
                         >
                             <div className="flex justify-around mb-1">
-                                {[
-                                    {
-                                        key: "watch", label: "Watch",
-                                        active: watched,
-                                        toggle: () => { const v = !watched; setWatched(v); autoSave(rating, v, watchlist) },
-                                        color: "#4ade80",
-                                        icon: <EyeIcon filled={watched} />
-                                    },
-                                    {
-                                        key: "like", label: "Like",
-                                        active: liked,
-                                        toggle: () => setLiked(v => !v),
-                                        color: "#f87171",
-                                        icon: <HeartIcon filled={liked} />
-                                    },
-                                    {
-                                        key: "watchlist", label: "Watchlist",
-                                        active: watchlist,
-                                        toggle: () => { const v = !watchlist; setWatchlist(v); autoSave(rating, watched, v) },
-                                        color: "#60a5fa",
-                                        icon: <ClockIcon filled={watchlist} />
-                                    },
-                                ].map(btn => (
+                                {actions.map(btn => (
                                     <button
                                         key={btn.key}
+                                        type="button"
                                         onClick={btn.toggle}
-                                        className="flex flex-col items-center gap-1.5 group"
+                                        disabled={saving}
+                                        aria-pressed={btn.active}
+                                        className="flex flex-col items-center gap-1.5 group cursor-pointer disabled:opacity-60"
                                     >
                                         <motion.div
                                             animate={{
                                                 scale: btn.active ? [1, 1.35, 1] : 1,
-                                                color: btn.active ? btn.color : "rgba(255,255,255,0.35)"
+                                                color: btn.active ? btn.color : "rgba(255,255,255,0.35)",
                                             }}
                                             transition={{ duration: 0.3, type: "spring", stiffness: 300 }}
                                             style={{ color: btn.active ? btn.color : "rgba(255,255,255,0.35)" }}
@@ -249,29 +346,37 @@ export default function MovieDetail() {
                             className="rounded-xl p-4 flex flex-col gap-3"
                             style={{
                                 background: "rgba(255,255,255,0.04)",
-                                border: "1px solid rgba(255,255,255,0.08)"
+                                border: "1px solid rgba(255,255,255,0.08)",
                             }}
                         >
                             <p className="text-xs uppercase tracking-widest text-white/30 text-center">Rate</p>
                             <div className="flex justify-center">
-                                <StarRating value={rating}
-                                    onChange={(val) => {
-                                        setRating(val)
-                                        setWatched(true)
-                                        autoSave(val, watched, watchlist)
-
-                                    }} />
+                                <StarRating value={rating} onChange={handleRatingChange} />
                             </div>
                         </div>
 
-
+                        {/* Save feedback */}
+                        {(saving || saved || saveError) && (
+                            <div
+                                role={saveError ? "alert" : "status"}
+                                className={`rounded-xl px-4 py-2.5 text-xs text-center ${
+                                    saveError
+                                        ? "border border-red-500/30 bg-red-500/10 text-red-300"
+                                        : saved
+                                            ? "border border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                                            : "border border-white/10 bg-white/5 text-white/60"
+                                }`}
+                            >
+                                {saveError ? saveError : saving ? "Saving..." : "Saved"}
+                            </div>
+                        )}
 
                         {/* Activity */}
                         <div
                             className="rounded-xl p-4"
                             style={{
                                 background: "rgba(255,255,255,0.04)",
-                                border: "1px solid rgba(255,255,255,0.08)"
+                                border: "1px solid rgba(255,255,255,0.08)",
                             }}
                         >
                             <p className="text-xs uppercase tracking-widest text-white/30 text-center mb-2">Activity</p>

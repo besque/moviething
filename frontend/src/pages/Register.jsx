@@ -11,21 +11,26 @@ export default function Register() {
     const [email, setEmail] = useState("")
     const [password, setPassword] = useState("")
     const [error, setError] = useState("")
+    const [submitting, setSubmitting] = useState(false)
     const navigate = useNavigate()
 
     async function handleSubmit(e) {
         e.preventDefault()
+        if (submitting) return
         setError("")
+        setSubmitting(true)
         try {
-            await register(username, email, password)
-            navigate("/login")
+            await register(username.trim(), email.trim(), password)
+            navigate("/login", { state: { registered: true } })
         } catch (err) {
-            setError("Registration failed. Try a different email or username.")
+            setError(err?.message || "Registration failed. Try a different email or username.")
+        } finally {
+            setSubmitting(false)
         }
     }
 
     return (
-        <div className="min-h-screen flex items-center justify-center bg-background">
+        <div className="min-h-screen flex items-center justify-center bg-background px-4">
             <Card className="w-full max-w-md">
                 <CardHeader>
                     <CardTitle className="text-2xl text-center">create account</CardTitle>
@@ -40,6 +45,7 @@ export default function Register() {
                                 onChange={e => setUsername(e.target.value)}
                                 placeholder="yourname"
                                 required
+                                disabled={submitting}
                             />
                         </div>
                         <div className="space-y-2">
@@ -51,6 +57,7 @@ export default function Register() {
                                 onChange={e => setEmail(e.target.value)}
                                 placeholder="you@example.com"
                                 required
+                                disabled={submitting}
                             />
                         </div>
                         <div className="space-y-2">
@@ -62,10 +69,13 @@ export default function Register() {
                                 onChange={e => setPassword(e.target.value)}
                                 placeholder="••••••••"
                                 required
+                                disabled={submitting}
                             />
                         </div>
                         {error && <p className="text-sm text-red-500">{error}</p>}
-                        <Button type="submit" className="w-full">Create account</Button>
+                        <Button type="submit" className="w-full" disabled={submitting}>
+                            {submitting ? "Creating account..." : "Create account"}
+                        </Button>
                         <p className="text-sm text-center text-muted-foreground">
                             Already have an account?{" "}
                             <Link to="/login" className="underline text-foreground">Sign in</Link>
