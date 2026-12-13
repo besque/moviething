@@ -1,93 +1,150 @@
-import httpx
 import json
-import redis as redis_lib
+import logging
+import httpx
+from fastapi import HTTPException
 from app.core.config import settings
 from app.core.redis import redis_client
 
+logger = logging.getLogger(__name__)
+
+TMDB_BASE_URL = "https://api.themoviedb.org/3"
+TMDB_TIMEOUT = 10.0
+_http_client: httpx.AsyncClient | None = None
 
 
-async def fetch_from_tmdb(movie_id): 
-    url = f"https://api.themoviedb.org/3/movie/{movie_id}?api_key={settings.TMDB_API_KEY}"
-    async with httpx.AsyncClient() as client:
-        response = await client.get(url) 
+def get_http_client() -> httpx.AsyncClient:
+    """Return a shared reusable AsyncClient with timeout configured."""
+    global _http_client
+    if _http_client is None or _http_client.is_closed:
+        _http_client = httpx.AsyncClient(timeout=TMDB_TIMEOUT)
+    return _http_client
+
+
+async def _cache_get(key: str) -> str | None:
+    try:
+        return await redis_client.get(key)
+    except Exception as exc:
+        logger.warning("Redis GET failed for key %s: %s", key, exc)
+        return None
+
+
+async def _cache_set(key: str, value: str, ex: int) -> None:
+    try:
+        await redis_client.set(key, value, ex=ex)
+    except Exception as exc:
+        logger.warning("Redis SET failed for key %s: %s", key, exc)
+
+
+async def _tmdb_get(path: str, params: dict | None = None) -> dict:
+    client = get_http_client()
+    query_params = {"api_key": settings.TMDB_API_KEY, **(params or {})}
+    try:
+        response = await client.get(f"{TMDB_BASE_URL}{path}", params=query_params)
+        response.raise_for_status()
         return response.json()
-    
-async def fetch_cast_from_tmdb(movie_id): 
-    url = f"https://api.themoviedb.org/3/movie/{movie_id}/credits?api_key={settings.TMDB_API_KEY}"
-    async with httpx.AsyncClient() as client:
-        response = await client.get(url) 
-        return response.json()
-    
-async def get_movie(movie_id):
-    key= f"movie:{movie_id}"
-    ttl = 86400
-    cached = await redis_client.get(key)
-    if cached:
-        print(f"CACHE HIT for movie {movie_id}")
-        return json.loads(cached)
-    else:
-        print(f"CACHE MISS for movie {movie_id}")
-        raw = await fetch_from_tmdb(movie_id)
-        raw_cast = await fetch_cast_from_tmdb(movie_id)
-        data = normalize_values(raw,raw_cast)
-        await redis_client.set(key,json.dumps(data), ex=ttl)
-        return data
+    except httpx.HTTPStatusError as exc:
+        status_code = exc.response.status_code
+        if status_code == 404:
+            raise HTTPException(status_code=404, detail="Movie not found")
+        if status_code == 429:
+            raise HTTPException(
+                status_code=503,
+                detail="Movie service rate limit exceeded, please try again later",
+            )
+        raise HTTPException(status_code=502, detail="Upstream movie service error")
+    except (httpx.TimeoutException, httpx.RequestError) as exc:
+        logger.warning("TMDB request error for %s: %s", path, exc)
+        raise HTTPException(status_code=503, detail="Unable to reach movie service")
 
-def normalize_values(data : dict , cast_data: dict) -> dict:
-    base_url = "https://image.tmdb.org/t/p/w500"
+
+async def fetch_from_tmdb(movie_id: int) -> dict:
+    return await _tmdb_get(
+        f"/movie/{movie_id}",
+        params={"append_to_response": "credits"},
+    )
+
+
+def normalize_values(data: dict, cast_data: dict | None = None) -> dict:
+    poster_path = data.get("poster_path")
+    backdrop_path = data.get("backdrop_path")
+    credits = cast_data if cast_data is not None else (data.get("credits") or {})
     return {
-        "title": data["title"],
-        "overview": data["overview"],
-        "release_date": data["release_date"],
-        "runtime": data["runtime"],
-        "language": data["original_language"],
-        "genre": [g["name"] for g in data["genres"]],
-        "poster_url":  base_url + data["poster_path"],
-        "cast": [f"{c['name']} as {c['character']}" for c in cast_data["cast"][:10]],
-        "backdrop_url": "https://image.tmdb.org/t/p/w1280" + data["backdrop_path"] if data.get("backdrop_path") else None,
+        "title": data.get("title") or "",
+        "overview": data.get("overview") or "",
+        "release_date": data.get("release_date") or "",
+        "runtime": data.get("runtime"),
+        "language": data.get("original_language") or "",
+        "genre": [g["name"] for g in (data.get("genres") or []) if g.get("name")],
+        "poster_path": poster_path,
+        "poster_url": f"https://image.tmdb.org/t/p/w500{poster_path}" if poster_path else None,
+        "cast": [
+            f"{c['name']} as {c['character']}" if c.get("character") else c["name"]
+            for c in (credits.get("cast") or [])[:10]
+            if c.get("name")
+        ],
+        "backdrop_url": f"https://image.tmdb.org/t/p/w1280{backdrop_path}" if backdrop_path else None,
     }
-    
-async def search_movies(query : str):
-    url = f"https://api.themoviedb.org/3/search/movie?api_key={settings.TMDB_API_KEY}&query={query}"
-    async with httpx.AsyncClient() as client:
-        response = await client.get(url)
-        data = response.json()
-        
-        return data["results"][:10]
+
+
+def _normalize_movie_summary(movie: dict) -> dict:
+    return {
+        "id": movie["id"],
+        "title": movie.get("title") or "",
+        "poster_path": movie.get("poster_path"),
+        "release_date": movie.get("release_date") or "",
+        "vote_average": movie.get("vote_average") or 0,
+    }
+
+
+async def get_movie(movie_id: int) -> dict:
+    key = f"movie:{movie_id}"
+    ttl = 86400
+    cached = await _cache_get(key)
+    if cached:
+        data = json.loads(cached)
+        if "poster_path" in data:
+            return data
+
+    raw = await fetch_from_tmdb(movie_id)
+    data = normalize_values(raw)
+    await _cache_set(key, json.dumps(data), ex=ttl)
+    return data
+
+
+async def search_movies(query: str) -> list[dict]:
+    normalized_query = query.strip()
+    if not normalized_query:
+        return []
+
+    cache_key = f"search:{normalized_query.lower()}"
+    cached = await _cache_get(cache_key)
+    if cached:
+        return json.loads(cached)
+
+    data = await _tmdb_get("/search/movie", params={"query": normalized_query})
+    movies = [_normalize_movie_summary(m) for m in (data.get("results") or [])[:10]]
+    await _cache_set(cache_key, json.dumps(movies), ex=900)
+    return movies
+
 
 async def discover_movies(genre_id: int | None, page: int) -> list[dict]:
     cache_key = f"discover:genre={genre_id}:page={page}"
-    r = redis_lib.from_url(settings.REDIS_URL, decode_responses=True)
-    cached = r.get(cache_key)
+    cached = await _cache_get(cache_key)
     if cached:
         return json.loads(cached)
 
-    if genre_id:
-        url = (
-            f"https://api.themoviedb.org/3/discover/movie"
-            f"?api_key={settings.TMDB_API_KEY}"
-            f"&with_genres={genre_id}&page={page}&sort_by=popularity.desc"
+    if genre_id is not None:
+        data = await _tmdb_get(
+            "/discover/movie",
+            params={
+                "with_genres": genre_id,
+                "page": page,
+                "sort_by": "popularity.desc",
+            },
         )
     else:
-        url = (
-            f"https://api.themoviedb.org/3/movie/popular"
-            f"?api_key={settings.TMDB_API_KEY}&page={page}"
-        )
+        data = await _tmdb_get("/movie/popular", params={"page": page})
 
-    async with httpx.AsyncClient() as client:
-        resp = await client.get(url)
-        data = resp.json()
-
-    movies = [
-        {
-            "id": m["id"],
-            "title": m["title"],
-            "poster_path": m.get("poster_path"),
-            "release_date": m.get("release_date", ""),
-            "vote_average": m.get("vote_average", 0),
-        }
-        for m in data.get("results", [])
-    ]
-
-    r.setex(cache_key, 3600, json.dumps(movies))
+    movies = [_normalize_movie_summary(m) for m in (data.get("results") or [])]
+    await _cache_set(cache_key, json.dumps(movies), ex=3600)
     return movies
