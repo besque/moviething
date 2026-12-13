@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from app.core.config import settings
 from app.modules.auth.router import router as auth_router
 from app.modules.movies.router import router as movies_router
 from app.modules.swipe.router import router as swipe_router
@@ -10,10 +11,7 @@ app = FastAPI(title="moviething")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "https://moviething-tau.vercel.app", 
-    ],
+    allow_origins=settings.CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
